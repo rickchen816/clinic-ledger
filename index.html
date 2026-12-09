@@ -168,7 +168,7 @@ html,body{font-family:'Noto Sans TC',-apple-system,'PingFang TC',sans-serif;back
   <div class="card">
     <div class="month-bar">
       <div class="month-select-wrap">
-        <select class="month-select" id="month-select" onchange="loadStats()">
+        <select class="month-select" id="month-select" onchange="onPeriodChange()">
           <option value="all">📊 全部總計</option>
         </select>
         <span class="select-arrow">▼</span>
@@ -307,56 +307,98 @@ function setStatError() {
   });
 }
 
+/* ── 期間選單：預設當月；下拉顯示全部總計＋各年度總計；選年度後展開該年 1～12 月 ── */
+let periodSel = null;   // 'all' | 'Y:2026' | 'M:2026/12'
+let viewYear = null;    // null=年度清單；'2026'=展開該年 1～12 月
+let knownMonths = [];
+
+function curMonthKey() {
+  const d = new Date();
+  return d.getFullYear() + '/' + String(d.getMonth() + 1).padStart(2, '0');
+}
+function periodLabel(v) {
+  if (v === 'all') return '全部';
+  if (v.startsWith('Y:')) return v.slice(2) + '年度';
+  if (v.startsWith('M:')) { const p = v.slice(2).split('/'); return p[0] + '年' + p[1] + '月'; }
+  return v;
+}
+
 function updateMonthOptions(months) {
+  knownMonths = months || [];
+  if (!periodSel) periodSel = 'M:' + curMonthKey();
+  buildPeriodOptions();
+}
+
+function buildPeriodOptions() {
   const sel = document.getElementById('month-select');
-  const current = sel.value;
-  sel.innerHTML = '<option value="all">📊 全部總計</option>';
-  (months || []).sort().reverse().forEach(m => {
-    // m 格式：yyyy/MM，轉成「2026年05月」顯示
-    const parts = m.split('/');
-    const label = parts.length >= 2
-      ? parts[0] + '年' + parts[1] + '月'
-      : m;
-    sel.innerHTML += `<option value="${m}">${label}</option>`;
-  });
-  if (current && [...sel.options].some(o => o.value === current)) sel.value = current;
-  else if (!current || current === '') sel.value = 'all';
+  if (!periodSel) periodSel = 'M:' + curMonthKey();
+  const opts = [];
+  if (viewYear) {
+    opts.push(['Y:' + viewYear, '📅 ' + viewYear + '年度總計']);
+    for (let i = 1; i <= 12; i++) {
+      const mm = String(i).padStart(2, '0');
+      opts.push(['M:' + viewYear + '/' + mm, viewYear + '年' + mm + '月']);
+    }
+    opts.push(['back', '↩ 返回年度清單']);
+  } else {
+    if (periodSel.startsWith('M:')) opts.push([periodSel, '📆 ' + periodLabel(periodSel)]);
+    opts.push(['all', '📊 全部總計']);
+    const years = new Set([String(new Date().getFullYear())]);
+    knownMonths.forEach(m => years.add(m.split('/')[0]));
+    [...years].sort().reverse().forEach(y => opts.push(['Y:' + y, '📅 ' + y + '年度總計']));
+  }
+  sel.innerHTML = opts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+  sel.value = periodSel;
+}
+
+function onPeriodChange() {
+  const v = document.getElementById('month-select').value;
+  if (v === 'back') { periodSel = 'Y:' + viewYear; viewYear = null; }
+  else if (v.startsWith('Y:')) { periodSel = v; viewYear = v.slice(2); }
+  else if (v === 'all') { periodSel = v; viewYear = null; }
+  else { periodSel = v; }
+  buildPeriodOptions();
+  if (window._allRecords) calcAndShowStats(window._allRecords);
+  else loadStats();
 }
 
 function calcAndShowStats(records) {
   if (!records) { setStatError(); return; }
-  const sel = document.getElementById('month-select').value;
-  const parts = sel.split('/');
-  const label = sel === 'all' ? '全部合計' : (parts.length >= 2 ? parts[0] + '年' + parts[1] + '月' : sel);
+  if (!periodSel) periodSel = 'M:' + curMonthKey();
+  const label = periodLabel(periodSel);
+  const sumOf = (list, t) => list.filter(r => r.type === t).reduce((s, r) => s + (r.amount || 0), 0);
 
-  let monthIncome = 0, monthExpense = 0, cumBalance = 0;
+  let income = 0, expense = 0, balance = 0, balLabel = '';
 
-  if (sel === 'all') {
-    // 全部總計：所有收入、支出、結餘
-    monthIncome = records.filter(r => r.type === 'income').reduce((s, r) => s + (r.amount || 0), 0);
-    monthExpense = records.filter(r => r.type === 'expense').reduce((s, r) => s + (r.amount || 0), 0);
-    cumBalance = monthIncome - monthExpense;
+  if (periodSel === 'all') {
+    income = sumOf(records, 'income'); expense = sumOf(records, 'expense');
+    balance = income - expense;
+    balLabel = '全部結餘';
+  } else if (periodSel.startsWith('Y:')) {
+    const y = periodSel.slice(2);
+    const yr = records.filter(r => r.date && r.date.startsWith(y + '/'));
+    income = sumOf(yr, 'income'); expense = sumOf(yr, 'expense');
+    balance = income - expense;           // 年度結餘＝該年度收入－支出（不含往年）
+    balLabel = label + '結餘';
   } else {
-    // 當月收入、支出
-    const monthRecords = records.filter(r => r.date && r.date.startsWith(sel));
-    monthIncome = monthRecords.filter(r => r.type === 'income').reduce((s, r) => s + (r.amount || 0), 0);
-    monthExpense = monthRecords.filter(r => r.type === 'expense').reduce((s, r) => s + (r.amount || 0), 0);
-    // 結餘 = 截至該月底所有累計（含之前月份）
-    const allUpToMonth = records.filter(r => r.date && r.date.substring(0, 7) <= sel);
-    const cumIncome = allUpToMonth.filter(r => r.type === 'income').reduce((s, r) => s + (r.amount || 0), 0);
-    const cumExpense = allUpToMonth.filter(r => r.type === 'expense').reduce((s, r) => s + (r.amount || 0), 0);
-    cumBalance = cumIncome - cumExpense;
+    const m = periodSel.slice(2);
+    const mr = records.filter(r => r.date && r.date.startsWith(m));
+    income = sumOf(mr, 'income'); expense = sumOf(mr, 'expense');
+    // 月份結餘＝截至該月底所有累計（含之前月份）
+    const upTo = records.filter(r => r.date && r.date.substring(0, 7) <= m);
+    balance = sumOf(upTo, 'income') - sumOf(upTo, 'expense');
+    balLabel = '截至' + label + '底結餘';
   }
 
-  document.getElementById('stat-income').textContent = '$' + monthIncome.toLocaleString('zh-TW');
+  document.getElementById('stat-income').textContent = '$' + income.toLocaleString('zh-TW');
   document.getElementById('stat-income').className = 'stat-value income';
-  document.getElementById('stat-expense').textContent = '$' + monthExpense.toLocaleString('zh-TW');
+  document.getElementById('stat-expense').textContent = '$' + expense.toLocaleString('zh-TW');
   document.getElementById('stat-expense').className = 'stat-value expense';
-  document.getElementById('stat-balance').textContent = (cumBalance >= 0 ? '+$' : '-$') + Math.abs(cumBalance).toLocaleString('zh-TW');
-  document.getElementById('stat-balance').className = 'stat-value ' + (cumBalance >= 0 ? 'balance' : 'negative');
+  document.getElementById('stat-balance').textContent = (balance >= 0 ? '+$' : '-$') + Math.abs(balance).toLocaleString('zh-TW');
+  document.getElementById('stat-balance').className = 'stat-value ' + (balance >= 0 ? 'balance' : 'negative');
   document.getElementById('stat-period-i').textContent = label + ' 收入';
   document.getElementById('stat-period-e').textContent = label + ' 支出';
-  document.getElementById('stat-period-b').textContent = sel === 'all' ? '全部結餘' : '截至' + label + '底結餘';
+  document.getElementById('stat-period-b').textContent = balLabel;
 }
 
 /* ── 類型切換 ── */
