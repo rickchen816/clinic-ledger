@@ -335,11 +335,12 @@ function buildPeriodOptions() {
   const opts = [];
   if (viewYear) {
     opts.push(['Y:' + viewYear, '📅 ' + viewYear + '年度總計']);
-    for (let i = 1; i <= 12; i++) {
-      const mm = String(i).padStart(2, '0');
-      opts.push(['M:' + viewYear + '/' + mm, viewYear + '年' + mm + '月']);
-    }
+    // 只列出該年度「已有資料」的月份
+    [...new Set(knownMonths.filter(m => m.startsWith(viewYear + '/')))].sort().forEach(m => {
+      opts.push(['M:' + m, m.split('/')[0] + '年' + m.split('/')[1] + '月']);
+    });
     opts.push(['back', '↩ 返回年度清單']);
+    if (!opts.some(o => o[0] === periodSel)) periodSel = 'Y:' + viewYear; // 該月資料已不存在時退回年度總計
   } else {
     if (periodSel.startsWith('M:')) opts.push([periodSel, '📆 ' + periodLabel(periodSel)]);
     opts.push(['all', '📊 全部總計']);
